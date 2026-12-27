@@ -7,15 +7,13 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
+
+	"github.com/tyjet/spndng/internal/bpe"
 )
 
-type pair struct {
-	hd uint16
-	tl uint16
-}
-
 type stat struct {
-	pair  pair
+	pair  bpe.Pair
 	count int
 }
 
@@ -24,7 +22,7 @@ func main() {
 	flag.StringVar(&filename, "in", "", "path to input file [optional]")
 
 	var outFilename string
-	flag.StringVar(&outFilename, "out", "", "path to output file [optional] [requires verbose]")
+	flag.StringVar(&outFilename, "out", "", "path to output log file [optional] [requires verbose]")
 
 	var desiredVocabSize int
 	flag.IntVar(&desiredVocabSize, "vocab-size", 300, "vocabulary size [optional] [defaults to 300]")
@@ -34,15 +32,18 @@ func main() {
 	flag.IntVar(&minOccurrences, "occurrences", 3, "minimum nember of occurences of a byte-pair [optional] [defaults to 3]")
 	flag.IntVar(&minOccurrences, "o", 3, "minimum nember of occurences of a byte-pair [optional] [defaults to 3]")
 
+	var vocabularyFilename string
+	flag.StringVar(&vocabularyFilename, "vocabulary", "vocabulary", "path to output vocabulary file [optional] [default vocabulary]")
+	flag.StringVar(&vocabularyFilename, "v", "vocabulary", "path to output vocabulary file [optional] [default vocabulary]")
+
 	var verbose bool
 	flag.BoolVar(&verbose, "verbose", false, "show verbose output [optional] [default to false]")
-	flag.BoolVar(&verbose, "v", false, "show verbose output [optional] [default to false]")
 
 	flag.Parse()
 
 	var bytes []byte
 	var err error
-	if filename != "" {
+	if len(filename) > 0 {
 		bytes, err = os.ReadFile(filename)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error reading %s: %v\n", filename, err)
@@ -83,7 +84,7 @@ func main() {
 	vocabSize := 255
 	idx := 0
 
-	var vocabulary []pair
+	var vocabulary []bpe.Pair
 	for vocabSize < desiredVocabSize {
 		sts := stats(enc)
 		if sts[0].count < minOccurrences {
@@ -93,7 +94,7 @@ func main() {
 
 		vocabSize++
 		vocabulary = append(vocabulary, sts[0].pair)
-		enc = merge(enc, sts[0].pair.hd, sts[0].pair.tl, uint16(vocabSize))
+		enc = merge(enc, sts[0].pair.Hd, sts[0].pair.Tl, uint16(vocabSize))
 		if verbose {
 			printStatus(enc, sts, idx, outFilename)
 		}
@@ -102,17 +103,32 @@ func main() {
 
 	fmt.Println("Final vocabulary size:", vocabSize)
 	for idx, pair := range vocabulary {
-		if pair.hd < 256 && pair.tl < 256 {
-			fmt.Printf("%d maps to \"%s%s\"\n", idx+256, string(byte(pair.hd)), string(byte(pair.tl)))
-		} else if pair.hd < 256 {
-			fmt.Printf("%d maps to \"{%s}%d\"\n", idx+256, string(byte(pair.hd)), pair.tl)
-		} else if pair.tl < 256 {
-			fmt.Printf("%d maps to \"{%d}%s\"\n", idx+256, pair.hd, string(byte(pair.tl)))
+		if pair.Hd < 256 && pair.Tl < 256 {
+			fmt.Printf("%d maps to \"%s%s\"\n", idx+256, string(byte(pair.Hd)), string(byte(pair.Tl)))
+		} else if pair.Hd < 256 {
+			fmt.Printf("%d maps to \"{%s}%d\"\n", idx+256, string(byte(pair.Hd)), pair.Tl)
+		} else if pair.Tl < 256 {
+			fmt.Printf("%d maps to \"{%d}%s\"\n", idx+256, pair.Hd, string(byte(pair.Tl)))
 		} else {
-			fmt.Printf("%d maps to \"{%d}{%d}\"\n", idx+256, pair.hd, pair.tl)
+			fmt.Printf("%d maps to \"{%d}{%d}\"\n", idx+256, pair.Hd, pair.Tl)
 		}
 	}
 	fmt.Printf("Final compression ratio: %5.3f\n", float64(len(bytes))/float64(len(enc)))
+
+	f, err := os.Create("assets/" + vocabularyFilename)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error creating %s: %v\n", vocabularyFilename, err)
+		os.Exit(1)
+	}
+	defer f.Close()
+
+	for _, pair := range vocabulary {
+		hd := strconv.FormatUint(uint64(pair.Hd), 10)
+		tl := strconv.FormatUint(uint64(pair.Tl), 10)
+		line := hd + " " + tl + "\n"
+		f.WriteString(line)
+		fmt.Print(line)
+	}
 }
 
 func stats(enc []uint16) []stat {
@@ -133,7 +149,7 @@ func stats(enc []uint16) []stat {
 	for key, count := range tmp {
 		hd := uint16((key & 0xFFFF0000) >> 16)
 		tl := uint16(key & 0x0000FFFF)
-		pair := pair{hd: hd, tl: tl}
+		pair := bpe.Pair{Hd: hd, Tl: tl}
 		result[idx] = stat{pair: pair, count: count}
 		idx++
 	}
@@ -177,8 +193,8 @@ func printStatus(enc []uint16, stats []stat, idx int, outFilename string) {
 	}
 	fmt.Fprintf(w, "======Iteration %d======\n", idx)
 	for _, stat := range stats {
-		hd := stat.pair.hd
-		tl := stat.pair.tl
+		hd := stat.pair.Hd
+		tl := stat.pair.Tl
 		if hd < 256 && tl < 256 {
 			fmt.Fprintf(w, "(%s, %s): %d\n", string(byte(hd)), string(byte(tl)), stat.count)
 		} else if hd < 256 {

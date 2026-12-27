@@ -1,0 +1,146 @@
+package main
+
+import (
+	"bufio"
+	"flag"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/tyjet/spndng/internal/bpe"
+)
+
+func main() {
+	var vocabularyFilename string
+	flag.StringVar(&vocabularyFilename, "vocabulary", "assets/vocabulary", "path to vocabulary [optional] [defaults to vocabulary]")
+	flag.StringVar(&vocabularyFilename, "v", "assets/vocabulary", "path to vocabulary [optional] [defaults to vocabulary]")
+
+	var filename string
+	flag.StringVar(&filename, "in", "", "file to load raw input string from [optional]")
+
+	var outFilename string
+	flag.StringVar(&outFilename, "out", "", "file to write encoded tokens to [optional]")
+
+	flag.Parse()
+
+	var input string
+	if len(filename) > 0 {
+		rawInput, err := os.ReadFile(filename)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error reading input file: %v\n", err)
+			os.Exit(1)
+		}
+		input = string(rawInput)
+	} else {
+		if len(flag.Args()) == 0 {
+			fmt.Fprintln(os.Stderr, "missing tokens argument")
+			os.Exit(1)
+		}
+		input = flag.Args()[0]
+	}
+
+	f, err := os.Open(vocabularyFilename)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error opening vocabulary file: %v\n", err)
+		os.Exit(1)
+	}
+	defer f.Close()
+
+	vocabulary := make(map[bpe.Pair]uint16)
+	scanner := bufio.NewScanner(f)
+	idx := 1
+	for scanner.Scan() {
+		line := scanner.Text()
+		elements := strings.Split(line, " ")
+		if len(elements) != 2 {
+			fmt.Fprintf(os.Stderr, "error parsing %s [line: %d] expected pair of tokens, found %d\n", vocabularyFilename, idx, len(elements))
+			os.Exit(1)
+		}
+
+		hd, err := strconv.ParseUint(elements[0], 10, 16)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error parsing %s [line: %d col: 1]: %v\n", vocabularyFilename, idx, err)
+			os.Exit(1)
+		}
+
+		tl, err := strconv.ParseUint(elements[1], 10, 16)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error parsing %s [line: %d col: %d]: %v\n", vocabularyFilename, idx, 2+len(elements[0]), err)
+			os.Exit(1)
+		}
+
+		pair := bpe.Pair{Hd: uint16(hd), Tl: uint16(tl)}
+		vocabulary[pair] = uint16(255 + idx)
+		idx++
+	}
+
+	tokens := encode(input, vocabulary)
+	var sb strings.Builder
+	for _, token := range tokens {
+		sb.WriteString(strconv.FormatUint(uint64(token), 10) + " ")
+	}
+	if outFilename != "" {
+		f, err := os.Create("assets/" + outFilename)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error creating %s: %v\n", vocabularyFilename, err)
+			os.Exit(1)
+		}
+		defer f.Close()
+		f.WriteString(sb.String())
+	} else {
+		fmt.Println(sb.String())
+	}
+}
+
+func encode(input string, vocabulary map[bpe.Pair]uint16) []uint16 {
+	if len(input) == 0 {
+		return make([]uint16, 0)
+	}
+
+	if len(input) == 1 {
+		return []uint16{uint16(input[0])}
+	}
+
+	output := make([]uint16, len(input))
+	for idx, in := range input {
+		output[idx] = uint16(in)
+	}
+
+	done := false
+	idx := 0
+	for {
+		output, done = encodeTokens(output, vocabulary)
+		if done {
+			return output
+		}
+
+		if idx > 100 {
+			fmt.Fprintln(os.Stderr, "failed to encode after 100 rounds")
+			return output
+		}
+	}
+}
+
+func encodeTokens(tokens []uint16, vocabulary map[bpe.Pair]uint16) ([]uint16, bool) {
+	var result []uint16
+	idx := 0
+	for idx < len(tokens) {
+		if idx == len(tokens)-1 {
+			result = append(result, tokens[idx])
+			idx++
+		} else {
+			pair := bpe.Pair{Hd: tokens[idx], Tl: tokens[idx+1]}
+			if token, ok := vocabulary[pair]; ok {
+				result = append(result, token)
+				idx += 2
+			} else {
+				result = append(result, tokens[idx])
+				idx++
+			}
+		}
+	}
+
+	done := len(result) == len(tokens)
+	return result, done
+}
