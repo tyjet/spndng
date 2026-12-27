@@ -32,6 +32,7 @@ func main() {
 			os.Exit(1)
 		}
 		input = string(rawInput)
+
 	} else {
 		if len(flag.Args()) == 0 {
 			fmt.Fprintln(os.Stderr, "missing tokens argument")
@@ -77,17 +78,23 @@ func main() {
 
 	tokens := encode(input, vocabulary)
 	var sb strings.Builder
-	for _, token := range tokens {
-		sb.WriteString(strconv.FormatUint(uint64(token), 10) + " ")
+	for idx, token := range tokens {
+		sb.WriteString(strconv.FormatUint(uint64(token), 10))
+		if idx < len(tokens)-1 {
+			sb.WriteString(" ")
+		}
 	}
 	if outFilename != "" {
-		f, err := os.Create("assets/" + outFilename)
+		f, err := os.Create(outFilename)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "error creating %s: %v\n", vocabularyFilename, err)
+			fmt.Fprintf(os.Stderr, "error creating %s: %v\n", outFilename, err)
 			os.Exit(1)
 		}
 		defer f.Close()
-		f.WriteString(sb.String())
+
+		if _, err = f.WriteString(sb.String()); err != nil {
+			fmt.Fprintf(os.Stderr, "error writing output to %s: %v\n", outFilename, err)
+		}
 	} else {
 		fmt.Println(sb.String())
 	}
@@ -103,9 +110,12 @@ func encode(input string, vocabulary map[bpe.Pair]uint16) []uint16 {
 	}
 
 	output := make([]uint16, len(input))
-	for idx, in := range input {
+	for idx, in := range []byte(input) {
 		output[idx] = uint16(in)
 	}
+	fmt.Println("[DBG] ==> input[0]:", input[0])
+	fmt.Println("[DBG] ==> uint16(input[0]):", uint16(input[0]))
+	fmt.Println("[DBG] ==> output[0]:", output[0])
 
 	done := false
 	idx := 0

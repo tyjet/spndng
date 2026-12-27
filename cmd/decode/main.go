@@ -101,7 +101,7 @@ func decodeTokens(tokens []uint16, decoded []byte, vocabulary []bpe.Pair) []byte
 		return decodeTokens(tokens[1:], next, vocabulary)
 	}
 
-	if tokens[0] >= uint16(len(vocabulary)+255) {
+	if tokens[0] >= uint16(len(vocabulary)+256) {
 		next := append(decoded, 0xEF, 0xBF, 0xBD)
 		if len(tokens) == 1 {
 			return next
