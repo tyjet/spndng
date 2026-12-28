@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/tyjet/spndng/internal/bpe"
+	"github.com/tyjet/spndng/internal/re"
 )
 
 type stat struct {
@@ -76,9 +77,15 @@ func main() {
 		os.Exit(1)
 	}
 
-	enc := make([]uint16, len(bytes))
-	for idx, el := range bytes {
-		enc[idx] = uint16(el)
+	boundaries := re.Regexp.FindAllString(string(bytes), -1)
+
+	encs := make([][]uint16, len(boundaries))
+	for idx, boundary := range boundaries {
+		enc := make([]uint16, len(boundary))
+		for jdx, el := range boundary {
+			enc[jdx] = uint16(el)
+		}
+		encs[idx] = enc
 	}
 
 	vocabSize := 255
@@ -86,7 +93,7 @@ func main() {
 
 	var vocabulary []bpe.Pair
 	for vocabSize < desiredVocabSize {
-		sts := stats(enc)
+		sts := stats(encs)
 		if sts[0].count < minOccurrences {
 			fmt.Printf("[STOPPING] Max byte-pair occurneces is %d, below the %d minimum threshold.\n", sts[0].count, minOccurrences)
 			break
@@ -94,9 +101,11 @@ func main() {
 
 		vocabSize++
 		vocabulary = append(vocabulary, sts[0].pair)
-		enc = merge(enc, sts[0].pair.Hd, sts[0].pair.Tl, uint16(vocabSize))
-		if verbose {
-			printStatus(enc, sts, idx, outFilename)
+		for jdx, enc := range encs {
+			encs[jdx] = merge(enc, sts[0].pair.Hd, sts[0].pair.Tl, uint16(vocabSize))
+			if verbose {
+				printStatus(enc, sts, idx, outFilename)
+			}
 		}
 		idx++
 	}
@@ -113,7 +122,12 @@ func main() {
 			fmt.Printf("%d maps to \"{%d}{%d}\"\n", idx+256, pair.Hd, pair.Tl)
 		}
 	}
-	fmt.Printf("Final compression ratio: %5.3f\n", float64(len(bytes))/float64(len(enc)))
+
+	encLen := 0
+	for _, enc := range encs {
+		encLen += len(enc)
+	}
+	fmt.Printf("Final compression ratio: %5.3f\n", float64(len(bytes))/float64(encLen))
 
 	f, err := os.Create("assets/" + vocabularyFilename)
 	if err != nil {
@@ -131,17 +145,19 @@ func main() {
 	}
 }
 
-func stats(enc []uint16) []stat {
+func stats(encs [][]uint16) []stat {
 	tmp := make(map[uint32]int)
-	for idx := range len(enc) - 1 {
-		key := uint32(enc[idx])<<16 | uint32(enc[idx+1])
-		count, ok := tmp[key]
-		if ok {
-			count = count + 1
-		} else {
-			count = 1
+	for _, enc := range encs {
+		for idx := range len(enc) - 1 {
+			key := uint32(enc[idx])<<16 | uint32(enc[idx+1])
+			count, ok := tmp[key]
+			if ok {
+				count = count + 1
+			} else {
+				count = 1
+			}
+			tmp[key] = count
 		}
-		tmp[key] = count
 	}
 
 	result := make([]stat, len(tmp))

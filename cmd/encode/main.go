@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/tyjet/spndng/internal/bpe"
+	"github.com/tyjet/spndng/internal/re"
 )
 
 func main() {
@@ -101,35 +102,41 @@ func main() {
 }
 
 func encode(input string, vocabulary map[bpe.Pair]uint16) []uint16 {
-	if len(input) == 0 {
-		return make([]uint16, 0)
-	}
-
-	if len(input) == 1 {
-		return []uint16{uint16(input[0])}
-	}
-
-	output := make([]uint16, len(input))
-	for idx, in := range []byte(input) {
-		output[idx] = uint16(in)
-	}
-	fmt.Println("[DBG] ==> input[0]:", input[0])
-	fmt.Println("[DBG] ==> uint16(input[0]):", uint16(input[0]))
-	fmt.Println("[DBG] ==> output[0]:", output[0])
-
-	done := false
-	idx := 0
-	for {
-		output, done = encodeTokens(output, vocabulary)
-		if done {
-			return output
+	boundaries := re.Regexp.FindAllString(input, -1)
+	var allOutput []uint16
+	for _, boundary := range boundaries {
+		if len(boundary) == 0 {
+			continue
 		}
 
-		if idx > 100 {
-			fmt.Fprintln(os.Stderr, "failed to encode after 100 rounds")
-			return output
+		if len(boundary) == 1 {
+			allOutput = append(allOutput, uint16(boundary[0]))
+			continue
 		}
+
+		output := make([]uint16, len(boundary))
+		for idx, in := range []byte(boundary) {
+			output[idx] = uint16(in)
+		}
+
+		done := false
+		idx := 0
+		for {
+			output, done = encodeTokens(output, vocabulary)
+			if done {
+				break
+			}
+
+			if idx > 100 {
+				fmt.Fprintln(os.Stderr, "failed to encode after 100 rounds")
+				break
+			}
+		}
+
+		allOutput = append(allOutput, output...)
 	}
+
+	return allOutput
 }
 
 func encodeTokens(tokens []uint16, vocabulary map[bpe.Pair]uint16) ([]uint16, bool) {
